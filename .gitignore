@@ -1,0 +1,3 @@
+server_logs.txt
+*.pcapng
+__pycache__/
