@@ -44,55 +44,68 @@ def main():
     srv_c1 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv_c1.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv_c1.bind((HOST, PORT_C1_TO_SERVER))
-    srv_c1.listen(1)
+    srv_c1.listen(5)
 
     srv_c2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv_c2.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv_c2.bind((HOST, PORT_SERVER_TO_C2))
     srv_c2.listen(1)
 
+    conn_c1 = None
+    conn_c2 = None
+    paket_sayaci = 0
+
     print("=" * 62)
-    print("IoT GATEWAY SERVER BAŞLATILDI (Sözleşme v2)")
+    print("IoT GATEWAY SERVER BAŞLATILDI (Sürekli Dinleme Modu)")
     print(f"Client 1 dinleniyor : {HOST}:{PORT_C1_TO_SERVER}")
     print(f"Client 2 dinleniyor : {HOST}:{PORT_SERVER_TO_C2}")
+    print("Durdurmak için      : Ctrl + C")
     print("=" * 62)
 
-    print(f"\n[BEKLENİYOR] Client 2 ({PORT_SERVER_TO_C2}) bağlansın...")
-    conn_c2, addr_c2 = srv_c2.accept()
-    print(f"[BAĞLANDI] Client 2 bağlandı: {addr_c2}")
-
-    print(f"[BEKLENİYOR] Client 1 ({PORT_C1_TO_SERVER}) bağlansın...")
-    conn_c1, addr_c1 = srv_c1.accept()
-    print(f"[BAĞLANDI] Client 1 bağlandı: {addr_c1}")
-
     try:
-        for line in recv_lines(conn_c1):
-            print("\n" + "=" * 62)
-            print(f"[GELEN PAKET] : {line!r}")
+        print(f"\n[BEKLENİYOR] Client 2 ({PORT_SERVER_TO_C2}) bağlansın...")
+        conn_c2, addr_c2 = srv_c2.accept()
+        print(f"[BAĞLANDI] Client 2 bağlandı: {addr_c2}")
 
-            sensor_id, orijinal_data, control = parse_packet(line)
+        while True:
+            print(f"\n[BEKLENİYOR] Yeni Client 1 bağlantısı ({PORT_C1_TO_SERVER})...")
+            conn_c1, addr_c1 = srv_c1.accept()
+            print(f"[BAĞLANDI] Client 1 bağlandı: {addr_c1}")
 
-            mod_adi, bozma_fonksiyonu = mod_sec()
-            bozuk_data, islem_detayi = bozma_fonksiyonu(orijinal_data, seed=None)
+            for line in recv_lines(conn_c1):
+                paket_sayaci += 1
+                print("\n" + "=" * 62)
+                print(f"[PAKET #{paket_sayaci} GELDİ] : {line!r}")
 
-            # Kontrol bilgisi OLDUGU GIBI korunur, pakete fazladan alan eklenmez
-            giden_paket = build_packet_with_control(sensor_id, bozuk_data, control)
+                sensor_id, orijinal_data, control = parse_packet(line)
 
-            log_yaz(f"Sensör: {sensor_id} | Mod: {mod_adi}")
-            log_yaz(f"  Orijinal DATA : {to_text(orijinal_data)}")
-            log_yaz(f"  Bozulmuş DATA : {to_text(bozuk_data)}")
-            log_yaz(f"  İşlem Detayı  : {islem_detayi}")
+                mod_adi, bozma_fonksiyonu = mod_sec()
+                bozuk_data, islem_detayi = bozma_fonksiyonu(orijinal_data, seed=None)
 
-            send_packet(conn_c2, giden_paket)
-            print(f"[İLETİLDİ -> Client 2] : {giden_paket!r}")
+                # Kontrol bilgisi OLDUGU GIBI korunur, pakete fazladan alan eklenmez
+                giden_paket = build_packet_with_control(sensor_id, bozuk_data, control)
 
-        print("\n[BİLGİ] Client 1 bağlantıyı kapattı.")
+                log_yaz(f"[Paket #{paket_sayaci}] Sensör: {sensor_id} | Mod: {mod_adi}")
+                log_yaz(f"  Orijinal DATA : {to_text(orijinal_data)}")
+                log_yaz(f"  Bozulmuş DATA : {to_text(bozuk_data)}")
+                log_yaz(f"  İşlem Detayı  : {islem_detayi}")
+
+                send_packet(conn_c2, giden_paket)
+                print(f"[İLETİLDİ -> Client 2] : {giden_paket!r}")
+
+            conn_c1.close()
+            conn_c1 = None
+            print("[BİLGİ] Client 1 bağlantıyı kapattı. Yeni bağlantı bekleniyor...")
 
     except KeyboardInterrupt:
-        print("\n[KAPATILIYOR] Sunucu durduruldu.")
+        print("\n[KAPATILIYOR] Sunucu kullanıcı tarafından durduruldu.")
+    except (BrokenPipeError, ConnectionResetError):
+        print("\n[HATA] Client 2 bağlantısı koptu! Sunucu kapatılıyor.")
     finally:
-        conn_c1.close()
-        conn_c2.close()
+        if conn_c1 is not None:
+            conn_c1.close()
+        if conn_c2 is not None:
+            conn_c2.close()
         srv_c1.close()
         srv_c2.close()
         print("[TEMİZLENDİ] Tüm soketler kapatıldı.")
