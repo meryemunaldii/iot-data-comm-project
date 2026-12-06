@@ -1,3 +1,4 @@
+import argparse
 import socket
 import datetime
 from protocol import (
@@ -19,6 +20,23 @@ MODLAR = {
     "3": ("Character Insertion", character_insertion),
 }
 
+# Raporun 6. bölümündeki tabloyu birebir üreten sabit tohum (seed) değerleri.
+# --tekrarlanabilir bayrağı verildiğinde bunlar kullanılır.
+#
+# Neden gerekli: bozma konumu varsayılan olarak rastgele seçilir (seed=None).
+# Bu, gerçekçi olanıdır; ancak raporda "şu bozma şu sonucu verdi" diyebilmek
+# için bozmanın tekrar üretilebilmesi gerekir. Aşağıdaki tohumlar, aynı
+# error_injector fonksiyonlarıyla her zaman aynı bozulmayı üretir:
+#   371  -> 9. baytın 6. biti  ';' 0x3B -> '{' 0x7B
+#   29   -> 17. indeksteki 'A' (0x41) silinir
+#   1570 -> 2. indekse 'h' (0x68) eklenir
+RAPOR_TOHUMLARI = {
+    "0": None,
+    "1": 371,
+    "2": 29,
+    "3": 1570,
+}
+
 
 def log_yaz(mesaj: str) -> None:
     zaman = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -36,11 +54,18 @@ def mod_sec():
     while True:
         secim = input("Seçiminiz (0-3) [Varsayılan 0]: ").strip() or "0"
         if secim in MODLAR:
-            return MODLAR[secim]
+            isim, fonksiyon = MODLAR[secim]
+            return secim, isim, fonksiyon
         print("Geçersiz seçim! Lütfen 0, 1, 2 veya 3 girin.")
 
 
 def main():
+    ap = argparse.ArgumentParser(description="IoT Gateway Server")
+    ap.add_argument("--tekrarlanabilir", action="store_true",
+                    help="Bozmaları sabit tohumla yapar; raporun 6. bölümündeki "
+                         "tabloyu birebir üretir. Verilmezse bozma konumu rastgeledir.")
+    args = ap.parse_args()
+
     srv_c1 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv_c1.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv_c1.bind((HOST, PORT_C1_TO_SERVER))
@@ -60,6 +85,8 @@ def main():
     print(f"Client 1 dinleniyor : {HOST}:{PORT_C1_TO_SERVER}")
     print(f"Client 2 dinleniyor : {HOST}:{PORT_SERVER_TO_C2}")
     print("Durdurmak için      : Ctrl + C")
+    if args.tekrarlanabilir:
+        print("Mod                 : TEKRARLANABILIR (sabit tohum)")
     print("=" * 62)
 
     try:
@@ -79,13 +106,15 @@ def main():
 
                 sensor_id, orijinal_data, control = parse_packet(line)
 
-                mod_adi, bozma_fonksiyonu = mod_sec()
-                bozuk_data, islem_detayi = bozma_fonksiyonu(orijinal_data, seed=None)
+                mod_anahtari, mod_adi, bozma_fonksiyonu = mod_sec()
+                tohum = RAPOR_TOHUMLARI[mod_anahtari] if args.tekrarlanabilir else None
+                bozuk_data, islem_detayi = bozma_fonksiyonu(orijinal_data, seed=tohum)
 
                 # Kontrol bilgisi OLDUGU GIBI korunur, pakete fazladan alan eklenmez
                 giden_paket = build_packet_with_control(sensor_id, bozuk_data, control)
 
-                log_yaz(f"[Paket #{paket_sayaci}] Sensör: {sensor_id} | Mod: {mod_adi}")
+                tohum_notu = f" | Tohum: {tohum}" if args.tekrarlanabilir else ""
+                log_yaz(f"[Paket #{paket_sayaci}] Sensör: {sensor_id} | Mod: {mod_adi}{tohum_notu}")
                 log_yaz(f"  Orijinal DATA : {to_text(orijinal_data)}")
                 log_yaz(f"  Bozulmuş DATA : {to_text(bozuk_data)}")
                 log_yaz(f"  İşlem Detayı  : {islem_detayi}")
